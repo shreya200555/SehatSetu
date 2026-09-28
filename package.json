@@ -1,0 +1,18 @@
+{
+  "name": "sehatsetu",
+  "version": "1.0.0",
+  "description": "SehatSetu - Low-cost telehealth solution for villages",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently \"npm run server\" \"npm run client\"",
+    "server": "npm run dev --prefix server",
+    "client": "npm run dev --prefix client",
+    "install:all": "npm install && npm install --prefix client && npm install --prefix server",
+    "build": "npm run build --prefix client"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  },
+  "keywords": ["telehealth", "webrtc", "healthcare", "rural"],
+  "license": "MIT"
+}
