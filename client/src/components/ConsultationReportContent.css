@@ -1,0 +1,22 @@
+.consultation-report-content { color: #263b39; }
+.consultation-report-demo-banner { padding: 13px 18px; border-bottom: 1px solid #ddd6fe; color: #4c1d95; background: #f5f3ff; }
+.consultation-report-demo-banner strong { display: block; font-size: 13px; }
+.consultation-report-demo-banner p { margin: 4px 0 0; font-size: 12px; line-height: 1.5; }
+.consultation-report-transcript { padding: 14px 18px; border-bottom: 1px solid #edf2ef; }
+.consultation-report-transcript h3 { margin: 0 0 8px; color: #4d6662; font-size: 11px; text-transform: uppercase; }
+.consultation-report-transcript ol { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.consultation-report-transcript li { padding: 10px 12px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fafafa; }
+.consultation-report-transcript strong { display: block; margin-bottom: 3px; color: #5b21b6; font-size: 11px; }
+.consultation-report-transcript p { margin: 0; color: #374151; font-size: 13px; line-height: 1.5; }
+.consultation-report-metadata { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; padding: 16px 18px; margin: 0; background: #f6faf8; border-bottom: 1px solid #d8e5e1; }
+.consultation-report-metadata div { min-width: 0; }
+.consultation-report-metadata dt { color: #627674; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.consultation-report-metadata dd { margin: 3px 0 0; color: #163231; font-size: 13px; overflow-wrap: anywhere; }
+.consultation-report-field { padding: 14px 18px; border-bottom: 1px solid #edf2ef; }
+.consultation-report-field h3 { margin: 0 0 5px; color: #4d6662; font-size: 11px; text-transform: uppercase; }
+.consultation-report-field p,.consultation-report-field ul { margin: 0; color: #263b39; font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.consultation-report-field ul { padding-left: 20px; }
+.consultation-report-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.consultation-report-grid .consultation-report-field { border-right: 1px solid #edf2ef; }
+.consultation-report-disclaimer { margin: 0; padding: 14px 18px; color: #755c2a; background: #fffaf0; font-size: 12px; }
+@media (max-width: 650px) { .consultation-report-grid { grid-template-columns: 1fr; } .consultation-report-grid .consultation-report-field { border-right: 0; } }

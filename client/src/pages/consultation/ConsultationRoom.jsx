@@ -2,9 +2,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
 import useWebRTC from '../../hooks/useWebRTC';
-import { useParams, useNavigate } from 'react-router-dom';
-import { Mic, MicOff, Video, VideoOff, PhoneOff, Clock, Wifi, WifiOff, AlertTriangle, User, FileText, Save, CheckCircle, Plus, Trash2, ArrowLeft } from 'lucide-react';
+import { Link, useParams, useNavigate } from 'react-router-dom';
+import { Mic, MicOff, Video, VideoOff, PhoneOff, Clock, Wifi, WifiOff, AlertTriangle, User, FileText, Save, CheckCircle, Plus, Trash2, ArrowLeft, FlaskConical } from 'lucide-react';
 import api from '../../services/api';
+import { combineFollowUpDateTime, suggestFollowUpDate, toDateInputValue } from '../../utils/followUpPlan';
 
 const ConsultationRoom = () => {
   const { roomId } = useParams();
@@ -27,7 +28,10 @@ const ConsultationRoom = () => {
     isMicOn,
     isCameraOn,
     remoteUser,
-    isCallEnded
+    isCallEnded,
+    sessionError,
+    sessionNotice,
+    joinState,
   } = useWebRTC(socket, roomId, user);
 
   const [elapsedTime, setElapsedTime] = useState(0);
@@ -37,7 +41,13 @@ const ConsultationRoom = () => {
   const [symptoms, setSymptoms] = useState('');
   const [diagnosis, setDiagnosis] = useState('');
   const [notes, setNotes] = useState('');
+  const [followUpRequired, setFollowUpRequired] = useState(false);
   const [followUpDate, setFollowUpDate] = useState('');
+  const [followUpTime, setFollowUpTime] = useState('09:00');
+  const [followUpNote, setFollowUpNote] = useState('');
+  const [followUpIntervalDays, setFollowUpIntervalDays] = useState(null);
+  const [followUpWarning, setFollowUpWarning] = useState('');
+  const [followUpInfo, setFollowUpInfo] = useState('');
   const [prescription, setPrescription] = useState([{ medicine: '', dosage: '', frequency: '', duration: '', instructions: '' }]);
   const [saveStatus, setSaveStatus] = useState(null);
 
@@ -104,17 +114,60 @@ const ConsultationRoom = () => {
   const [saveError, setSaveError] = useState(null);
 
   const saveConsultation = async () => {
+    const isDemoFollowUp = followUpRequired && followUpIntervalDays === 'demo';
+    let followUpDueAt;
+    if (followUpRequired) {
+      if (isDemoFollowUp) {
+        followUpDueAt = new Date(Date.now() + 30_000).toISOString();
+      } else {
+        const dueDate = combineFollowUpDateTime(followUpDate, followUpTime);
+        if (!dueDate || dueDate.getTime() <= Date.now()) {
+          setSaveStatus('error');
+          setSaveError('Select a future follow-up date and time.');
+          return;
+        }
+        followUpDueAt = dueDate.toISOString();
+      }
+    }
+
     try {
       setSaveStatus('saving');
       setSaveError(null);
-      await api.post('/consultations', {
+      setFollowUpWarning('');
+      setFollowUpInfo('');
+      const { data } = await api.post('/consultations', {
         appointmentId: roomId,
         symptoms,
         diagnosis,
         notes,
         prescription: prescription.filter(p => p.medicine),
-        followUpDate: followUpDate || undefined
+        followUpDate: followUpDueAt
       });
+
+      if (followUpRequired && followUpDueAt) {
+        try {
+          await api.post('/follow-ups', isDemoFollowUp
+            ? {
+              consultationId: data.consultation._id,
+              demo: true,
+              note: followUpNote,
+            }
+            : {
+              consultationId: data.consultation._id,
+              dueAt: followUpDueAt,
+              note: followUpNote,
+              intervalDays: followUpIntervalDays || undefined,
+            });
+          if (isDemoFollowUp) {
+            setFollowUpInfo('Demo follow-up scheduled. The patient will be notified in about 30 seconds.');
+          }
+        } catch (followUpError) {
+          const followUpMessage = followUpError.response?.data?.message
+            || 'The follow-up plan could not be saved.';
+          setFollowUpWarning(`Consultation saved, but the follow-up was not saved. ${followUpMessage}`);
+        }
+      }
+
       setSaveStatus('success');
       setTimeout(() => setSaveStatus(null), 3000);
     } catch (err) {
@@ -131,6 +184,71 @@ const ConsultationRoom = () => {
     if (networkQuality === 'MODERATE') return 'var(--warning)';
     return 'var(--danger)';
   };
+
+  if (sessionError && !isCallEnded) {
+    return (
+      <div style={{
+        height: '100vh',
+        width: '100vw',
+        backgroundColor: '#111827',
+        color: 'white',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        fontFamily: 'system-ui, sans-serif',
+        padding: '24px',
+        textAlign: 'center'
+      }}>
+        <div style={{
+          backgroundColor: '#1F2937',
+          padding: '40px',
+          borderRadius: '16px',
+          maxWidth: '520px',
+          width: '100%',
+          border: '1px solid #374151',
+          boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)'
+        }}>
+          <div style={{
+            width: '64px',
+            height: '64px',
+            borderRadius: '50%',
+            backgroundColor: '#D97706',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            margin: '0 auto 20px auto'
+          }}>
+            <AlertTriangle size={32} color="white" />
+          </div>
+          <h2 style={{ margin: '0 0 12px 0', fontSize: '1.75rem' }}>Unable to Join Consultation</h2>
+          <p style={{ color: '#9CA3AF', margin: '0 0 24px 0', fontSize: '0.95rem', lineHeight: 1.5 }}>
+            {sessionError}
+          </p>
+          <button
+            onClick={returnToDashboard}
+            style={{
+              width: '100%',
+              padding: '14px',
+              backgroundColor: '#0B6E69',
+              color: 'white',
+              border: 'none',
+              borderRadius: '8px',
+              fontWeight: '600',
+              fontSize: '1rem',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px'
+            }}
+          >
+            <ArrowLeft size={20} /> Return to Dashboard
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (isCallEnded) {
     return (
@@ -327,14 +445,23 @@ const ConsultationRoom = () => {
                 <span style={{ color: getNetworkColor() }}>{networkQuality}</span>
               </div>
             </div>
+            {sessionNotice && isConnected && (
+              <div style={{ marginTop: '8px', color: '#FBBF24', fontSize: '0.875rem' }}>{sessionNotice}</div>
+            )}
           </div>
 
           <div className="remote-video-container">
             {!isConnected && !remoteStream && (
               <div style={{ textAlign: 'center', color: '#9CA3AF' }}>
                 <div style={{ width: '64px', height: '64px', margin: '0 auto 16px auto', border: '4px solid #374151', borderTopColor: '#0B6E69', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
-                <h2>Waiting for participant to connect...</h2>
-                <p>Room ID: {roomId}</p>
+                <h2>
+                  {joinState === 'joining'
+                    ? 'Connecting to consultation room...'
+                    : 'Waiting for participant to connect...'}
+                </h2>
+                {sessionNotice && (
+                  <p style={{ color: '#FBBF24', maxWidth: '420px', margin: '12px auto 0' }}>{sessionNotice}</p>
+                )}
               </div>
             )}
             <video ref={remoteVideoRef} className="remote-video" autoPlay playsInline />
@@ -404,8 +531,75 @@ const ConsultationRoom = () => {
               </div>
 
               <div className="form-group">
-                <label>Follow-up Date</label>
-                <input type="date" className="form-control" value={followUpDate} onChange={e => setFollowUpDate(e.target.value)} />
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <input
+                    type="checkbox"
+                    checked={followUpRequired}
+                    onChange={e => {
+                      setFollowUpRequired(e.target.checked);
+                      if (!e.target.checked) setFollowUpIntervalDays(null);
+                    }}
+                  />
+                  Follow-up required
+                </label>
+                {followUpRequired && (
+                  <div style={{ marginTop: '10px', display: 'grid', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '0.8rem', color: '#6B7280' }}>Suggest:</span>
+                      {[1, 2, 3, 7].map(days => (
+                        <button
+                          key={days}
+                          type="button"
+                          onClick={() => {
+                            setFollowUpIntervalDays(days);
+                            setFollowUpDate(suggestFollowUpDate(days));
+                          }}
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: '6px',
+                            border: followUpIntervalDays === days ? '1px solid #0B6E69' : '1px solid #D1D5DB',
+                            backgroundColor: followUpIntervalDays === days ? '#E6F4F2' : 'white',
+                            color: followUpIntervalDays === days ? '#0B6E69' : '#374151',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {days} days
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFollowUpIntervalDays('demo');
+                          setFollowUpDate(toDateInputValue(new Date()));
+                          setFollowUpTime(new Date(Date.now() + 30_000).toTimeString().slice(0, 5));
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '4px 8px',
+                          borderRadius: '6px',
+                          border: followUpIntervalDays === 'demo' ? '1px solid #D97706' : '1px dashed #D97706',
+                          backgroundColor: followUpIntervalDays === 'demo' ? '#FEF3C7' : '#FFFBEB',
+                          color: '#92400E',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <FlaskConical size={12} /> 30 seconds (Demo Mode)
+                      </button>
+                    </div>
+                    {followUpIntervalDays === 'demo' && (
+                      <p style={{ margin: 0, padding: '6px 8px', borderRadius: '6px', backgroundColor: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E', fontSize: '0.8rem' }}>
+                        Demo Mode: the patient receives this check-in about 30 seconds after saving. Normal follow-up timings are unchanged.
+                      </p>
+                    )}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                      <input type="date" className="form-control" min={toDateInputValue(new Date())} value={followUpDate} disabled={followUpIntervalDays === 'demo'} onChange={e => setFollowUpDate(e.target.value)} />
+                      <input type="time" className="form-control" value={followUpTime} disabled={followUpIntervalDays === 'demo'} onChange={e => setFollowUpTime(e.target.value)} />
+                    </div>
+                    <textarea className="form-control" rows="2" maxLength={500} value={followUpNote} onChange={e => setFollowUpNote(e.target.value)} placeholder="Short note or question for the patient..." />
+                  </div>
+                )}
               </div>
 
               <button 
@@ -416,6 +610,19 @@ const ConsultationRoom = () => {
                 {saveStatus === 'saving' ? 'Saving...' : saveStatus === 'success' ? <><CheckCircle size={18}/> Saved!</> : <><Save size={18}/> Save Consultation</>}
               </button>
               {saveStatus === 'error' && <p style={{ color: '#DC2626', fontSize: '0.875rem', textAlign: 'center', marginTop: '8px' }}>{saveError || 'Failed to save. Try again.'}</p>}
+              {followUpInfo && (
+                <div role="status" style={{ color: '#065F46', backgroundColor: '#ECFDF5', padding: '8px', borderRadius: '6px', fontSize: '0.8rem', marginTop: '8px' }}>
+                  {followUpInfo}
+                </div>
+              )}
+              {followUpWarning && (
+                <div role="alert" style={{ color: '#B45309', backgroundColor: '#FEF3C7', padding: '8px', borderRadius: '6px', fontSize: '0.8rem', marginTop: '8px' }}>
+                  <p style={{ margin: 0 }}>{followUpWarning}</p>
+                  <Link to={`/consultation/details/${roomId}`} style={{ display: 'inline-block', marginTop: '6px', color: 'var(--primary)', fontWeight: 600 }}>
+                    Open consultation details to retry scheduling
+                  </Link>
+                </div>
+              )}
             </div>
           </div>
         )}

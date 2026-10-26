@@ -1,5 +1,12 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import api from '../services/api';
+import {
+  AUTH_TOKEN_KEY,
+  applySessionToken,
+  readStoredToken,
+  setSessionToken,
+  tokenFromStorageEvent,
+} from '../utils/authSession';
 
 const AuthContext = createContext();
 
@@ -9,24 +16,57 @@ export const useAuth = () => {
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
-  const [token, setToken] = useState(localStorage.getItem('sehatsetu_token') || null);
+  const [token, setToken] = useState(() => {
+    const storedToken = readStoredToken();
+    setSessionToken(storedToken);
+    return storedToken;
+  });
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
+
     const fetchUser = async () => {
-      if (token) {
-        try {
-          const response = await api.get('/auth/me');
-          setUser(response.data.user);
-        } catch (error) {
-          console.error('Error fetching user', error);
-          logout();
+      if (!token) {
+        if (active) {
+          setUser(null);
+          setLoading(false);
         }
+        return;
       }
-      setLoading(false);
+
+      try {
+        const response = await api.get('/auth/me');
+        if (active) setUser(response.data.user);
+      } catch (error) {
+        console.error('Error fetching user', error);
+        if (active) {
+          applySessionToken(null);
+          setToken(null);
+          setUser(null);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
     };
 
     fetchUser();
+    return () => { active = false; };
+  }, [token]);
+
+  useEffect(() => {
+    const handleStorageChange = (event) => {
+      if (event.key !== AUTH_TOKEN_KEY) return;
+      const nextToken = tokenFromStorageEvent(event, token);
+      if (nextToken === token) return;
+      setUser(null);
+      setLoading(Boolean(nextToken));
+      setSessionToken(nextToken);
+      setToken(nextToken);
+    };
+
+    window.addEventListener('storage', handleStorageChange);
+    return () => window.removeEventListener('storage', handleStorageChange);
   }, [token]);
 
   const login = async (email, password) => {
@@ -34,7 +74,7 @@ export const AuthProvider = ({ children }) => {
       const response = await api.post('/auth/login', { email, password });
       const { token: newToken, _id, name, email: userEmail, role } = response.data;
       
-      localStorage.setItem('sehatsetu_token', newToken);
+      applySessionToken(newToken);
       setToken(newToken);
       setUser({ _id, name, email: userEmail, role });
       
@@ -49,7 +89,7 @@ export const AuthProvider = ({ children }) => {
       const response = await api.post('/auth', data);
       const { token: newToken, _id, name, email: userEmail, role } = response.data;
       
-      localStorage.setItem('sehatsetu_token', newToken);
+      applySessionToken(newToken);
       setToken(newToken);
       setUser({ _id, name, email: userEmail, role });
       
@@ -60,7 +100,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
-    localStorage.removeItem('sehatsetu_token');
+    applySessionToken(null);
     setToken(null);
     setUser(null);
   };

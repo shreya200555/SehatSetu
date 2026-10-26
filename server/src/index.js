@@ -12,6 +12,9 @@ if (!process.env.MONGODB_URI) {
   dotenv.config({ path: path.join(__dirname, '../.env') });
 }
 
+// Fail fast if JWT is not configured (also used by auth and Socket.IO)
+require('./config/jwt');
+
 // Import routes
 const authRoutes = require('./routes/authRoutes');
 const doctorRoutes = require('./routes/doctorRoutes');
@@ -19,11 +22,21 @@ const appointmentRoutes = require('./routes/appointmentRoutes');
 const consultationRoutes = require('./routes/consultationRoutes');
 const medicalRecordRoutes = require('./routes/medicalRecordRoutes');
 const adminRoutes = require('./routes/adminRoutes');
+const symptomCheckerRoutes = require('./routes/symptomCheckerRoutes');
+const consultationReportRoutes = require('./routes/consultationReportRoutes');
+const followUpRoutes = require('./routes/followUpRoutes');
 const errorHandler = require('./middleware/errorHandler');
 
 // Import sockets and seed
 const { initializeSignaling } = require('./sockets/signaling');
 const { seedDatabase } = require('./utils/seed');
+const { createFollowUpScheduler } = require('./utils/followUpReminder');
+const FollowUpReminder = require('./models/FollowUpReminder');
+const {
+  followUpUserRoom,
+  serializeFollowUpNotification,
+  setFollowUpIo,
+} = require('./utils/followUpNotifications');
 
 const app = express();
 const server = http.createServer(app);
@@ -49,6 +62,9 @@ app.use('/api/appointments', appointmentRoutes);
 app.use('/api/consultations', consultationRoutes);
 app.use('/api/medical-records', medicalRecordRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/symptom-checker', symptomCheckerRoutes);
+app.use('/api/consultation-reports', consultationReportRoutes);
+app.use('/api/follow-ups', followUpRoutes);
 
 // ICE config endpoint
 app.get('/api/ice-config', (req, res) => {
@@ -69,6 +85,7 @@ app.use(errorHandler);
 
 // Initialize Socket.io signaling
 initializeSignaling(io);
+setFollowUpIo(io);
 
 const PORT = process.env.PORT || 5000;
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/sehatsetu';
@@ -83,6 +100,20 @@ mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 5000 })
     if (process.env.SEED_DB === 'true') {
       await seedDatabase();
     }
+    const followUpIntervalMs = Number(process.env.FOLLOW_UP_SCHEDULER_INTERVAL_MS) || 1000;
+    createFollowUpScheduler({
+      intervalMs: followUpIntervalMs,
+      onDelivered: async (reminder) => {
+        const populated = await FollowUpReminder.findById(reminder._id)
+          .populate('doctor', 'name')
+          .populate('appointment', 'date time status');
+        if (!populated) return;
+        io.to(followUpUserRoom(populated.patient)).emit(
+          'follow-up:due',
+          serializeFollowUpNotification(populated)
+        );
+      },
+    }).start();
   })
   .catch((err) => {
     console.warn('MongoDB Connection Warning:', err.message);

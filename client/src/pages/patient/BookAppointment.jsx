@@ -3,6 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import api from '../../services/api';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import { ArrowLeft, User, MapPin, Calendar, Clock } from 'lucide-react';
+import { mapBookingError } from '../../utils/consultationMessages';
 
 const BookAppointment = () => {
   const { doctorId } = useParams();
@@ -43,10 +44,18 @@ const BookAppointment = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting || success) {
+      return;
+    }
+
     setError('');
-    
-    if (!formData.date || !formData.time) {
-      return setError('Date and time are required.');
+
+    if (!formData.date) {
+      return setError('Please select an appointment date.');
+    }
+
+    if (!formData.time) {
+      return setError('Please select a time slot.');
     }
 
     setSubmitting(true);
@@ -57,11 +66,13 @@ const BookAppointment = () => {
         time: formData.time,
         reason: formData.reason
       });
-      
+
       setSuccess(true);
       setTimeout(() => navigate('/patient/appointments'), 2000);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to book appointment.');
+      const status = err.response?.status;
+      const message = err.response?.data?.message;
+      setError(mapBookingError(status, message));
       setSubmitting(false);
     }
   };
@@ -122,7 +133,11 @@ const BookAppointment = () => {
                 <div 
                   key={time} 
                   style={formData.time === time ? styles.timeSlotActive : styles.timeSlot}
-                  onClick={() => setFormData({...formData, time})}
+                  onClick={() => {
+                    if (!submitting && !success) {
+                      setFormData({ ...formData, time });
+                    }
+                  }}
                 >
                   {time}
                 </div>

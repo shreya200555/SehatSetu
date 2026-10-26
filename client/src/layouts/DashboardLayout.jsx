@@ -10,9 +10,11 @@ import {
   LogOut, 
   Menu,
   X,
-  Activity
+  Activity,
+  MessageCircleHeart,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import FollowUpNotificationBell from '../components/FollowUpNotificationBell';
 
 const DashboardLayout = () => {
   const { user, logout } = useAuth();
@@ -37,7 +39,8 @@ const DashboardLayout = () => {
           { to: '/patient/dashboard', icon: <LayoutDashboard size={20} />, label: 'Dashboard' },
           { to: '/patient/doctors', icon: <Search size={20} />, label: 'Find Doctors' },
           { to: '/patient/appointments', icon: <Calendar size={20} />, label: 'Appointments' },
-          { to: '/patient/records', icon: <FileText size={20} />, label: 'Medical Records' }
+          { to: '/patient/records', icon: <FileText size={20} />, label: 'Medical Records' },
+          { to: '/patient/symptom-checker', icon: <MessageCircleHeart size={20} />, label: 'Symptom Checker' },
         ];
       case 'doctor':
         return [
@@ -115,6 +118,7 @@ const DashboardLayout = () => {
           <div className="header-context">
             <h2>Welcome, {user?.name?.split(' ')[0]}</h2>
           </div>
+          {user?.role === 'patient' && <FollowUpNotificationBell />}
         </header>
         <div className="dashboard-content">
           <Outlet />

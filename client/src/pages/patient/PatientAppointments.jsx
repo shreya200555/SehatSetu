@@ -3,7 +3,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import api from '../../services/api';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import { formatDate } from '../../utils/formatters';
+import { appointmentRoomId } from '../../utils/consultationSession';
 import { Calendar, Clock, User, AlertCircle, Video } from 'lucide-react';
+
+const APPOINTMENT_REFRESH_MS = 10000;
 
 const PatientAppointments = () => {
   const navigate = useNavigate();
@@ -13,17 +16,39 @@ const PatientAppointments = () => {
   const [filter, setFilter] = useState('All');
 
   useEffect(() => {
-    const fetchAppointments = async () => {
+    let active = true;
+
+    const fetchAppointments = async ({ initial = false } = {}) => {
+      if (initial) setLoading(true);
       try {
         const res = await api.get('/appointments');
-        setAppointments(res.data.sort((a, b) => new Date(b.date) - new Date(a.date)));
+        if (!active) return;
+        setAppointments([...res.data].sort((a, b) => new Date(b.date) - new Date(a.date)));
+        setError(null);
       } catch (err) {
-        setError(err.response?.data?.message || 'Failed to load appointments');
+        if (active && initial) {
+          setError(err.response?.data?.message || 'Failed to load appointments');
+        }
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
-    fetchAppointments();
+
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') fetchAppointments();
+    };
+
+    fetchAppointments({ initial: true });
+    const timer = setInterval(fetchAppointments, APPOINTMENT_REFRESH_MS);
+    window.addEventListener('focus', fetchAppointments);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener('focus', fetchAppointments);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
   }, []);
 
   const handleCancel = async (id) => {
@@ -107,7 +132,7 @@ const PatientAppointments = () => {
                 
                 <div style={styles.actions}>
                   {appt.status === 'confirmed' && (
-                    <button style={styles.joinBtn} onClick={() => navigate(`/consultation/${appt.roomId}`)}>
+                    <button style={styles.joinBtn} onClick={() => navigate(`/consultation/${appointmentRoomId(appt)}`)}>
                       <Video size={16} /> Join Consultation
                     </button>
                   )}

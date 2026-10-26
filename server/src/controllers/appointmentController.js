@@ -1,10 +1,24 @@
 const Appointment = require('../models/Appointment');
 const Doctor = require('../models/Doctor');
 const Patient = require('../models/Patient');
+const {
+  validateBookingPayload,
+  findDoctorScheduleConflict,
+} = require('../utils/appointmentBooking');
+const { canUpdateAppointmentStatus } = require('../utils/appointmentAccess');
 
 exports.createAppointment = async (req, res, next) => {
   try {
     const { doctorId, date, time, reason } = req.body;
+
+    if (!doctorId) {
+      return res.status(400).json({ message: 'Doctor is required' });
+    }
+
+    const bookingValidation = validateBookingPayload({ date, time });
+    if (!bookingValidation.ok) {
+      return res.status(400).json({ message: bookingValidation.message });
+    }
 
     const doctorProfile = await Doctor.findById(doctorId).populate('user');
     if (!doctorProfile) {
@@ -16,13 +30,27 @@ exports.createAppointment = async (req, res, next) => {
       return res.status(404).json({ message: 'Patient profile not found' });
     }
 
+    const scheduleCheck = await findDoctorScheduleConflict(
+      doctorProfile.user._id,
+      bookingValidation.date,
+      bookingValidation.time
+    );
+
+    if (scheduleCheck.invalidTime) {
+      return res.status(400).json({ message: 'Invalid appointment time. Expected format HH:MM (24-hour).' });
+    }
+
+    if (scheduleCheck.conflict) {
+      return res.status(409).json({ message: 'This time slot is no longer available for the selected doctor.' });
+    }
+
     const appointment = await Appointment.create({
       patient: req.user._id,
       doctor: doctorProfile.user._id,
       doctorProfile: doctorId,
       patientProfile: patientProfile._id,
-      date,
-      time,
+      date: bookingValidation.date,
+      time: bookingValidation.time,
       reason,
     });
 
@@ -39,6 +67,8 @@ exports.getAppointments = async (req, res, next) => {
       query.patient = req.user._id;
     } else if (req.user.role === 'doctor') {
       query.doctor = req.user._id;
+    } else {
+      return res.status(403).json({ message: 'Not authorized to view appointments' });
     }
 
     const appointments = await Appointment.find(query)
@@ -54,6 +84,37 @@ exports.getAppointments = async (req, res, next) => {
   }
 };
 
+exports.getAppointmentById = async (req, res, next) => {
+  try {
+    const ownerField = req.user.role === 'patient'
+      ? 'patient'
+      : req.user.role === 'doctor'
+        ? 'doctor'
+        : null;
+
+    if (!ownerField) {
+      return res.status(403).json({ message: 'Not authorized to view appointments' });
+    }
+
+    const appointment = await Appointment.findOne({
+      _id: req.params.id,
+      [ownerField]: req.user._id,
+    })
+      .populate('patient', 'name email')
+      .populate('doctor', 'name email')
+      .populate('doctorProfile', 'specialization')
+      .populate('patientProfile');
+
+    if (!appointment) {
+      return res.status(404).json({ message: 'Appointment not found' });
+    }
+
+    res.json(appointment);
+  } catch (error) {
+    next(error);
+  }
+};
+
 exports.updateAppointment = async (req, res, next) => {
   try {
     const { status } = req.body;
@@ -63,18 +124,28 @@ exports.updateAppointment = async (req, res, next) => {
       return res.status(404).json({ message: 'Appointment not found' });
     }
 
-    // Only doctor can confirm, both can cancel
-    if (status === 'confirmed' && req.user.role !== 'doctor') {
-      return res.status(403).json({ message: 'Not authorized to confirm appointment' });
+    const access = canUpdateAppointmentStatus(req.user, appointment, status);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
     }
 
-    appointment.status = status;
-    await appointment.save();
-
-    const updatedAppointment = await Appointment.findById(req.params.id)
+    const ownerField = req.user.role === 'patient' ? 'patient' : 'doctor';
+    const updatedAppointment = await Appointment.findOneAndUpdate(
+      {
+        _id: appointment._id,
+        [ownerField]: req.user._id,
+        status: appointment.status,
+      },
+      { $set: { status } },
+      { new: true, runValidators: true }
+    )
       .populate('patient', 'name email')
       .populate('doctor', 'name email')
       .populate('doctorProfile', 'specialization');
+
+    if (!updatedAppointment) {
+      return res.status(409).json({ message: 'Appointment status changed; refresh and try again.' });
+    }
 
     res.json(updatedAppointment);
   } catch (error) {

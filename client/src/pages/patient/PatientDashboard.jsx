@@ -3,7 +3,11 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import LoadingSpinner from '../../components/LoadingSpinner';
+import FollowUpCheckins from '../../components/FollowUpCheckins';
 import { formatDate } from '../../utils/formatters';
+import { appointmentRoomId } from '../../utils/consultationSession';
+
+const APPOINTMENT_REFRESH_MS = 10000;
 import { 
   Calendar, Clock, User, FileText, Activity, 
   Search, MapPin, ChevronRight, AlertCircle 
@@ -20,26 +24,46 @@ const PatientDashboard = () => {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    const fetchDashboardData = async () => {
+    let active = true;
+
+    const fetchDashboardData = async ({ initial = false } = {}) => {
+      if (initial) setLoading(true);
       try {
-        setLoading(true);
         const [meRes, apptsRes, recordsRes] = await Promise.all([
           api.get('/auth/me'),
           api.get('/appointments'),
           api.get('/medical-records')
         ]);
-        
+        if (!active) return;
+
         setProfile(meRes.data.profile);
         setAppointments(apptsRes.data);
         setRecords(recordsRes.data);
+        setError(null);
       } catch (err) {
-        setError(err.response?.data?.message || 'Failed to load dashboard data');
+        if (active && initial) {
+          setError(err.response?.data?.message || 'Failed to load dashboard data');
+        }
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
-    fetchDashboardData();
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') fetchDashboardData();
+    };
+
+    fetchDashboardData({ initial: true });
+    const timer = setInterval(fetchDashboardData, APPOINTMENT_REFRESH_MS);
+    window.addEventListener('focus', fetchDashboardData);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener('focus', fetchDashboardData);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
   }, []);
 
   if (loading) return <LoadingSpinner />;
@@ -115,6 +139,8 @@ const PatientDashboard = () => {
         </Link>
       </div>
 
+      <FollowUpCheckins />
+
       <div style={styles.grid}>
         {/* Upcoming Appointments */}
         <div style={styles.card}>
@@ -132,7 +158,7 @@ const PatientDashboard = () => {
                   <p style={styles.subtext}>{appt.doctorProfile?.specialization} - {formatDate(appt.date)} at {appt.time}</p>
                 </div>
                 {appt.status === 'confirmed' && (
-                  <button onClick={() => navigate(`/consultation/${appt.roomId}`)} style={styles.btnPrimary}>Join</button>
+                  <button onClick={() => navigate(`/consultation/${appointmentRoomId(appt)}`)} style={styles.btnPrimary}>Join</button>
                 )}
               </div>
             ))

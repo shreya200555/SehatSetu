@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const Consultation = require('../models/Consultation');
 const Appointment = require('../models/Appointment');
 const MedicalRecord = require('../models/MedicalRecord');
+const { isParticipant } = require('../utils/appointmentAccess');
 
 exports.createConsultation = async (req, res, next) => {
   try {
@@ -9,6 +10,10 @@ exports.createConsultation = async (req, res, next) => {
 
     if (!appointmentId) {
       return res.status(400).json({ message: 'Appointment ID or Room ID is required' });
+    }
+
+    if (req.user?.role !== 'doctor') {
+      return res.status(403).json({ message: 'Only doctors can create consultations' });
     }
 
     let appointment;
@@ -23,9 +28,19 @@ exports.createConsultation = async (req, res, next) => {
       return res.status(404).json({ message: `Appointment not found for ID/Room: ${appointmentId}` });
     }
 
+    if (!appointment.patient || !appointment.doctor ||
+        !mongoose.Types.ObjectId.isValid(appointment.patient) ||
+        !mongoose.Types.ObjectId.isValid(appointment.doctor)) {
+      return res.status(409).json({ message: 'Appointment has invalid participant associations' });
+    }
+
     // Security check: ensure the doctor saving the consultation is the assigned doctor
-    if (req.user.role === 'doctor' && appointment.doctor.toString() !== req.user._id.toString()) {
+    if (appointment.doctor.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Not authorized to save consultation for this appointment' });
+    }
+
+    if (appointment.status !== 'confirmed') {
+      return res.status(409).json({ message: 'Consultation can only be saved for a confirmed appointment' });
     }
 
     const consultation = await Consultation.create({
@@ -103,6 +118,10 @@ exports.getConsultationByAppointment = async (req, res, next) => {
 
     if (!appointment) {
       return res.status(404).json({ message: 'Appointment not found' });
+    }
+
+    if (!isParticipant(req.user, appointment)) {
+      return res.status(403).json({ message: 'Not authorized to view this consultation' });
     }
 
     const consultation = await Consultation.findOne({ appointment: appointment._id })

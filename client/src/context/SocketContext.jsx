@@ -17,7 +17,11 @@ export const SocketProvider = ({ children }) => {
 
     if (token && user) {
       newSocket = io(window.location.origin, {
-        auth: { token }
+        auth: { token },
+        reconnection: true,
+        reconnectionAttempts: 5,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 8000,
       });
 
       newSocket.on('connect', () => {
