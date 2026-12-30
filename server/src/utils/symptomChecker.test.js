@@ -12,6 +12,8 @@ const {
   containsEmergencySymptoms,
   containsUnsafeAdvice,
   getSymptomGuidance,
+  getConsultationReportSummary,
+  resolveProviderConfig,
   validateSymptomRequest,
 } = require('./symptomChecker');
 
@@ -84,6 +86,18 @@ describe('symptom checker validation and emergency screening', () => {
     assert.equal(containsUnsafeAdvice('You definitely have pneumonia.'), true);
     assert.equal(containsUnsafeAdvice('Take ibuprofen twice daily.'), true);
     assert.equal(containsUnsafeAdvice('Symptoms can have many causes.'), false);
+  });
+
+  it('accepts valid model identifiers and rejects prompt text embedded in configuration', () => {
+    const validConfig = resolveProviderConfig({
+      AI_BASE_URL: 'https://api.groq.com/openai/v1',
+      AI_MODEL: 'openai/gpt-oss-120b',
+    });
+    assert.equal(validConfig.model, 'openai/gpt-oss-120b');
+    assert.equal(resolveProviderConfig({
+      AI_BASE_URL: 'https://api.groq.com/openai/v1',
+      AI_MODEL: 'openai/gpt-oss-120b I want to improve the response length',
+    }), null);
   });
 });
 
@@ -207,11 +221,15 @@ describe('symptom checker API', () => {
     });
   });
 
-  it('uses the configured model and non-diagnostic instruction without forwarding unrelated data', async () => {
+  it('uses the configured model and concise non-diagnostic instruction without forwarding unrelated data', async () => {
     let requestOptions;
     const reply = await require('./symptomChecker').getSymptomGuidance({
-      message: 'I have had a mild headache since morning.',
-      history: [{ role: 'assistant', content: 'When did it start?' }],
+      message: 'It comes and goes.',
+      history: [
+        { role: 'user', content: 'I have stomach pain.' },
+        { role: 'assistant', content: 'How long have you had it? Is it constant or does it come and go?' },
+        { role: 'user', content: 'Since yesterday.' },
+      ],
     }, {
       env: {
         AI_BASE_URL: 'https://ai.example.test/v1',
@@ -231,10 +249,95 @@ describe('symptom checker API', () => {
     assert.equal(reply, 'Could you share whether you have other symptoms?');
     assert.equal(requestOptions.url, 'https://ai.example.test/v1/chat/completions');
     assert.equal(payload.model, 'health-model');
+    assert.equal(payload.temperature, 0.2);
+    assert.equal(payload.max_tokens, 220);
     assert.match(payload.messages[0].content, /never diagnose/i);
-    assert.equal(payload.messages.at(-1).content, 'I have had a mild headache since morning.');
+    assert.equal(payload.messages.at(-1).content, 'It comes and goes.');
+    assert.match(payload.messages[0].content, /50-100 words/i);
+    assert.match(payload.messages[0].content, /at most 2-3 important follow-up questions/i);
+    assert.match(payload.messages[0].content, /do not restart the conversation/i);
+    assert.match(payload.messages[0].content, /emergency services/i);
+    assert.deepEqual(payload.messages.slice(1, -1), [
+      { role: 'user', content: 'I have stomach pain.' },
+      { role: 'assistant', content: 'How long have you had it? Is it constant or does it come and go?' },
+      { role: 'user', content: 'Since yesterday.' },
+    ]);
     assert.equal(requestOptions.options.headers.Authorization, 'Bearer server-only-key');
     assert.equal(Object.hasOwn(payload, 'user'), false);
+  });
+
+  it('sends the exact configured model and rejects malformed model names before a provider call', async () => {
+    let payload;
+    const env = {
+      AI_BASE_URL: 'https://api.groq.com/openai/v1',
+      AI_MODEL: 'openai/gpt-oss-120b',
+    };
+    await getSymptomGuidance({ message: 'A mild headache' }, {
+      env,
+      fetchImpl: async (url, options) => {
+        payload = JSON.parse(options.body);
+        return {
+          ok: true,
+          json: async () => ({ choices: [{ message: { content: 'Please monitor your symptoms.' } }] }),
+        };
+      },
+    });
+    assert.equal(payload.model, 'openai/gpt-oss-120b');
+
+    let calledProvider = false;
+    await assert.rejects(
+      () => getSymptomGuidance({ message: 'A mild headache' }, {
+        env: {
+          ...env,
+          AI_MODEL: 'openai/gpt-oss-120bi want to improve the response length',
+        },
+        fetchImpl: async () => {
+          calledProvider = true;
+          throw new Error('The provider should not be called for invalid model configuration');
+        },
+      }),
+      (error) => error.code === 'invalid_model_config' && error.status === 503
+    );
+    assert.equal(calledProvider, false);
+  });
+
+  it('keeps structured consultation reports independent of symptom-reply length guidance', async () => {
+    let requestOptions;
+    const expected = {
+      chiefComplaint: 'stomach pain',
+      symptomsReported: ['stomach pain since yesterday'],
+      onsetAndDuration: 'since yesterday',
+      symptomLocation: 'Not provided',
+      patientReportedSeverity: 'Not provided',
+      associatedSymptoms: [],
+      relevantMedicalHistory: [],
+      currentMedications: [],
+      allergies: [],
+      relevantFollowUpQuestions: [],
+      conversationSummary: 'The patient reported stomach pain since yesterday.',
+    };
+    const result = await getConsultationReportSummary({
+      message: 'Since yesterday.',
+      history: [{ role: 'user', content: 'I have stomach pain.' }],
+    }, {
+      env: {
+        AI_BASE_URL: 'https://ai.example.test/v1',
+        AI_MODEL: 'health-model',
+      },
+      fetchImpl: async (url, options) => {
+        requestOptions = { url, options };
+        return {
+          ok: true,
+          json: async () => ({ choices: [{ message: { content: JSON.stringify(expected) } }] }),
+        };
+      },
+    });
+
+    const payload = JSON.parse(requestOptions.options.body);
+    assert.deepEqual(result, expected);
+    assert.match(payload.messages[0].content, /valid JSON only/i);
+    assert.doesNotMatch(payload.messages[0].content, /50-100 words/i);
+    assert.equal(payload.messages.at(-1).content, 'Since yesterday.');
   });
 
   it('replaces overt diagnosis or medication instructions from the provider', async () => {
@@ -251,6 +354,58 @@ describe('symptom checker API', () => {
 
     assert.match(safeReply, /cannot diagnose or recommend medication/i);
     assert.doesNotMatch(safeReply, /sumatriptan|definitely have migraine/i);
+  });
+
+  it('logs sanitized upstream error details and preserves them on the internal error', async () => {
+    const logs = [];
+    const patientMessage = 'I have a headache.';
+    const apiKey = 'gsk_test_api_key_value';
+
+    await assert.rejects(
+      () => getSymptomGuidance({ message: patientMessage }, {
+        env: {
+          AI_BASE_URL: 'https://api.groq.com/openai/v1',
+          AI_MODEL: 'llama-test',
+          AI_API_KEY: apiKey,
+        },
+        logger: { error: (...args) => logs.push(args) },
+        fetchImpl: async () => ({
+          ok: false,
+          status: 400,
+          text: async () => JSON.stringify({
+            error: {
+              message: `Invalid request for ${patientMessage}. Key: ${apiKey}`,
+              type: 'invalid_request_error',
+              code: 'model_not_found',
+            },
+          }),
+        }),
+      }),
+      (error) => {
+        assert.equal(error.status, 503);
+        assert.deepEqual(error.upstream, {
+          status: 400,
+          code: 'model_not_found',
+          message: 'Invalid request for [patient content redacted]. Key: [redacted]',
+        });
+        return true;
+      }
+    );
+
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0][0], '[SYMPTOM_CHECKER] Groq/provider HTTP error');
+    const loggedDetails = JSON.parse(logs[0][1]);
+    assert.deepEqual(loggedDetails, {
+      status: 400,
+      code: 'model_not_found',
+      message: 'Invalid request for [patient content redacted]. Key: [redacted]',
+      attempt: 1,
+      model: 'llama-test',
+      apiKeyPresent: true,
+    });
+    assert.doesNotMatch(logs[0].join(' '), new RegExp(patientMessage.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.doesNotMatch(logs[0].join(' '), new RegExp(apiKey));
+    assert.doesNotMatch(logs[0].join(' '), /Authorization/);
   });
 
   it('maps provider quota, authentication, timeout, and temporary failures safely', async () => {

@@ -132,6 +132,10 @@
 .symptom-share-panel > p,.symptom-no-appointments p { margin: 0 0 12px; color: var(--symptom-muted); font-size: 13px; }
 .symptom-report-field { display: grid; gap: 6px; max-width: 540px; margin: 12px 0; color: var(--symptom-ink); font-size: 13px; font-weight: 650; }
 .symptom-report-field select { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid #cadbd5; border-radius: 7px; background: white; color: var(--symptom-ink); font: inherit; }
+.symptom-patient-edits { display: grid; gap: 6px; padding: 16px 18px; color: var(--symptom-ink); font-size: 13px; font-weight: 650; }
+.symptom-patient-edits span small,.symptom-patient-edits > small { color: var(--symptom-muted); font-size: 12px; font-weight: 400; }
+.symptom-patient-edits textarea { width: 100%; padding: 9px 10px; border: 1px solid #cadbd5; border-radius: 7px; color: var(--symptom-ink); font: inherit; resize: vertical; }
+.symptom-patient-edits textarea:focus-visible { outline: 3px solid #0b6e6940; outline-offset: 2px; }
 .symptom-report-field select:focus-visible,.symptom-share-confirm input:focus-visible { outline: 3px solid #0b6e6940; outline-offset: 2px; }
 .symptom-share-confirm { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0; color: var(--symptom-muted); font-size: 12px; }
 .symptom-share-confirm input { margin-top: 3px; accent-color: var(--symptom-green); }

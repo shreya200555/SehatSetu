@@ -16,6 +16,7 @@ import ConsultationReportContent from '../../components/ConsultationReportConten
 import './SymptomChecker.css';
 
 const MAX_MESSAGE_LENGTH = 2000;
+const MAX_PATIENT_EDITS_LENGTH = 4000;
 
 const SymptomChecker = () => {
   const [messages, setMessages] = useState([]);
@@ -25,6 +26,7 @@ const SymptomChecker = () => {
   const [error, setError] = useState('');
   const [emergency, setEmergency] = useState(false);
   const [report, setReport] = useState(null);
+  const [patientEdits, setPatientEdits] = useState('');
   const [savedReports, setSavedReports] = useState([]);
   const [savedReportsLoading, setSavedReportsLoading] = useState(true);
   const [savedReportsError, setSavedReportsError] = useState('');
@@ -56,6 +58,7 @@ const SymptomChecker = () => {
     setEmergency(false);
     setConsented(false);
     setReport(null);
+    setPatientEdits('');
     setReportError('');
     setShareSuccess('');
     setShareConfirmed(false);
@@ -70,6 +73,7 @@ const SymptomChecker = () => {
     setDemoMode(false);
     setMessages([]);
     setReport(null);
+    setPatientEdits('');
     setReportError('');
     setShareSuccess('');
     setShareConfirmed(false);
@@ -95,6 +99,7 @@ const SymptomChecker = () => {
     try {
       const { data } = await api.get(`/consultation-reports/${encodeURIComponent(reportId)}`);
       setReport(data);
+      setPatientEdits(data.patientEdits || '');
       setSelectedAppointmentId('');
       setShareConfirmed(false);
       setAppointments([]);
@@ -126,6 +131,7 @@ const SymptomChecker = () => {
         buildSymptomReportRequest(messages, { demo: demoMode })
       );
       setReport(response.data);
+      setPatientEdits(response.data.patientEdits || '');
       setSavedReports((current) => [response.data, ...current]);
       setAppointments([]);
       setAppointmentsLoading(true);
@@ -152,6 +158,7 @@ const SymptomChecker = () => {
       || !shareConfirmed
       || sharing
     ) return;
+    const hasUnsavedEdits = patientEdits !== (report.patientEdits || '');
     setSharing(true);
     setReportError('');
     setShareSuccess('');
@@ -159,6 +166,7 @@ const SymptomChecker = () => {
       const response = await api.post(`/consultation-reports/${report._id}/share`, {
         appointmentId: selectedAppointmentId,
         confirmed: true,
+        ...(hasUnsavedEdits ? { patientEdits } : {}),
       });
       if (response.data?.sharingStatus !== 'shared') {
         setReportError('The server did not confirm that the report was shared. It remains a draft.');
@@ -168,6 +176,7 @@ const SymptomChecker = () => {
       const selectedAppointment = appointments.find((appointment) => appointment._id === selectedAppointmentId);
       const doctorName = selectedAppointment?.doctor?.name;
       setReport(sharedReport);
+      setPatientEdits(sharedReport.patientEdits || '');
       setDraftSaved(false);
       setShareSuccess(
         doctorName
@@ -187,9 +196,10 @@ const SymptomChecker = () => {
     setSavingDraft(true);
     setReportError('');
     try {
-      const { data } = await api.patch(`/consultation-reports/${report._id}/draft`);
+      const { data } = await api.patch(`/consultation-reports/${report._id}/draft`, { patientEdits });
       const savedDraft = { ...data, patientProfile: report.patientProfile };
       setReport(savedDraft);
+      setPatientEdits(savedDraft.patientEdits || '');
       setSavedReports((current) => current.map((saved) => saved._id === data._id ? savedDraft : saved));
       setDraftSaved(true);
     } catch (requestError) {
@@ -427,6 +437,22 @@ const SymptomChecker = () => {
             </div>
           )}
           <ConsultationReportContent report={report} />
+          {report.sharingStatus === 'draft' && (
+            <label className="symptom-patient-edits">
+              <span>Patient corrections or additional notes <small>(optional; shown separately from the generated summary)</small></span>
+              <textarea
+                value={patientEdits}
+                maxLength={MAX_PATIENT_EDITS_LENGTH}
+                rows={4}
+                onChange={(event) => {
+                  setPatientEdits(event.target.value);
+                  setDraftSaved(false);
+                }}
+                aria-label="Patient corrections or additional notes"
+              />
+              <small>{patientEdits.length}/{MAX_PATIENT_EDITS_LENGTH} characters. These notes will be shared with the report if you choose to share it.</small>
+            </label>
+          )}
           {!isDemoReport(report) && report.content?.summarySource === 'transcript_fallback' && (
             <p className="symptom-report-fallback-note" role="status">AI summary unavailable. This report uses a transcript-based summary and explicitly marks missing details.</p>
           )}

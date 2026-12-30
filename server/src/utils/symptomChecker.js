@@ -11,6 +11,15 @@ const UNSAFE_ADVICE_PATTERN = /\byou (?:definitely )?(?:have|are suffering from)
 
 const EMERGENCY_REPLY = 'Your symptoms may need urgent attention. Please contact your local emergency number or go to the nearest emergency department now. If possible, ask someone nearby to stay with you. This service cannot assess emergencies.';
 const UNSAFE_REPLY = 'I can share general health information, but I cannot diagnose or recommend medication. Please discuss your symptoms with a licensed healthcare professional.';
+const SYMPTOM_SYSTEM_INSTRUCTION = `You are SehatSetu Health Guide. Provide cautious general health information, not a replacement for a clinician. Never diagnose or claim certainty, prescribe medication or dosages, or recommend treatment without appropriate caution.
+
+Keep each reply short, precise, clear, and easy to understand. Use everyday English, avoid long introductions and repeating the patient's symptoms, and use short bullets when helpful. Aim for 50-100 words and stay under about 120 words unless essential safety information needs more space.
+
+For ordinary symptom queries, briefly acknowledge the concern, ask at most 2-3 important follow-up questions, offer 2-3 relevant general suggestions when appropriate, and briefly state important warning signs. Adapt to the question; do not force every section into every reply. Answer general health questions directly.
+
+Use the recent conversation as context. Treat a short answer as a response to the relevant earlier question, track what the patient has already told you, and ask only relevant unanswered questions. Do not restart the conversation or repeat questions already answered.
+
+If emergency symptoms are reported or suspected, put immediate medical help first: clearly tell the patient to contact local emergency services or go to an emergency department now. Do not bury, weaken, or omit urgent safety guidance to meet the word target.`;
 
 function validateSymptomRequest(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -65,47 +74,52 @@ function createProviderError(code, status, publicMessage) {
   return error;
 }
 
-function classifyProviderStatus(status) {
+function classifyProviderStatus(status, upstream = {}) {
+  let error;
   if (status === 401 || status === 403) {
-    return createProviderError(
+    error = createProviderError(
       'provider_auth',
       503,
       'The AI health guide is not configured correctly. Please contact support.'
     );
-  }
-  if (status === 429) {
-    return createProviderError(
+  } else if (status === 429) {
+    error = createProviderError(
       'rate_limited',
       429,
       'The AI health guide is busy right now. Please wait a moment and try again.'
     );
-  }
-  if (status === 400 || status === 404 || status === 422) {
-    return createProviderError(
+  } else if (status === 400 || status === 404 || status === 422) {
+    error = createProviderError(
       'provider_rejected',
       503,
       'The AI health guide is temporarily unavailable. Please try again later.'
     );
-  }
-  if (status >= 500) {
-    return createProviderError(
+  } else if (status >= 500) {
+    error = createProviderError(
       'provider_unavailable',
       502,
       'The AI health guide is temporarily unavailable. Please try again later.'
     );
+  } else {
+    error = createProviderError(
+      'provider_rejected',
+      502,
+      'The AI health guide is temporarily unavailable. Please try again later.'
+    );
   }
-  return createProviderError(
-    'provider_rejected',
-    502,
-    'The AI health guide is temporarily unavailable. Please try again later.'
-  );
+  error.upstream = { status, ...upstream };
+  return error;
+}
+
+function isValidModelIdentifier(model) {
+  return typeof model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(model);
 }
 
 function resolveProviderConfig(env = process.env) {
   const baseUrl = typeof env.AI_BASE_URL === 'string' ? env.AI_BASE_URL.trim() : '';
   const model = typeof env.AI_MODEL === 'string' ? env.AI_MODEL.trim() : '';
   const apiKey = typeof env.AI_API_KEY === 'string' ? env.AI_API_KEY.trim() : '';
-  if (!baseUrl || !model) {
+  if (!baseUrl || !isValidModelIdentifier(model)) {
     return null;
   }
 
@@ -158,6 +172,64 @@ function canRetryWithinBudget(delayMs, retryDeadlineMs) {
   return Date.now() + delayMs <= retryDeadlineMs;
 }
 
+function sanitizeProviderErrorValue(value, { apiKey, messages }, maxLength = 500) {
+  if (typeof value !== 'string') return null;
+
+  let sanitized = value.replace(/[\u0000-\u001f\u007f]/g, ' ');
+  if (apiKey) sanitized = sanitized.split(apiKey).join('[redacted]');
+  sanitized = sanitized.replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]');
+  sanitized = sanitized.replace(/\bgsk_[A-Za-z0-9_-]+/g, '[redacted]');
+  sanitized = sanitized.replace(/\bsk-[A-Za-z0-9_-]+/g, '[redacted]');
+
+  const privateMessages = messages
+    .filter(({ role }) => role !== 'system')
+    .map(({ content }) => content)
+    .filter(Boolean)
+    .sort((left, right) => right.length - left.length);
+  for (const privateMessage of privateMessages) {
+    sanitized = sanitized.split(privateMessage).join('[patient content redacted]');
+  }
+
+  return sanitized.trim().slice(0, maxLength) || null;
+}
+
+async function readProviderErrorDetails(response, { apiKey, messages }) {
+  let bodyText;
+  try {
+    bodyText = await response.text();
+  } catch {
+    return { code: null, message: 'Unable to read provider error response' };
+  }
+
+  let body;
+  try {
+    body = JSON.parse(bodyText);
+  } catch {
+    return { code: null, message: 'Provider returned a non-JSON error response' };
+  }
+
+  const details = body?.error && typeof body.error === 'object' ? body.error : body;
+  return {
+    code: sanitizeProviderErrorValue(
+      typeof details?.code === 'string' ? details.code : details?.type,
+      { apiKey, messages },
+      100
+    ),
+    message: sanitizeProviderErrorValue(details?.message, { apiKey, messages }),
+  };
+}
+
+function logProviderHttpError(logger, config, apiKey, attempt, status, details) {
+  logger.error('[SYMPTOM_CHECKER] Groq/provider HTTP error', JSON.stringify({
+    status,
+    code: details.code,
+    message: details.message,
+    attempt,
+    model: sanitizeProviderErrorValue(config.model, { apiKey, messages: [] }, 100),
+    apiKeyPresent: Boolean(apiKey),
+  }));
+}
+
 async function requestProviderReply(config, messages, {
   fetchImpl,
   timeoutMs,
@@ -165,6 +237,7 @@ async function requestProviderReply(config, messages, {
   maxRetryDurationMs,
   sleepImpl = wait,
   random = Math.random,
+  logger = console,
 }) {
   const headers = { 'Content-Type': 'application/json' };
   if (config.apiKey) {
@@ -179,7 +252,12 @@ async function requestProviderReply(config, messages, {
       response = await fetchImpl(config.url, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ model: config.model, messages, temperature: 0.2 }),
+        body: JSON.stringify({
+          model: config.model,
+          messages,
+          temperature: 0.2,
+          max_tokens: 220,
+        }),
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
@@ -203,7 +281,12 @@ async function requestProviderReply(config, messages, {
     }
 
     if (!response.ok) {
-      const providerError = classifyProviderStatus(response.status);
+      const upstream = await readProviderErrorDetails(response, {
+        apiKey: config.apiKey,
+        messages,
+      });
+      logProviderHttpError(logger, config, config.apiKey, attempt, response.status, upstream);
+      const providerError = classifyProviderStatus(response.status, upstream);
       if (!RETRYABLE_PROVIDER_STATUSES.has(response.status) || attempt >= PROVIDER_MAX_ATTEMPTS) {
         throw providerError;
       }
@@ -250,14 +333,19 @@ async function getSymptomGuidance({ message, history = [] }, {
   maxRetryDurationMs = PROVIDER_RETRY_BUDGET_MS,
   sleepImpl = wait,
   random = Math.random,
-  systemInstruction = 'You are SehatSetu Health Guide. Provide cautious general health information only. Never diagnose, claim certainty, or prescribe or recommend medication. Ask a small number of relevant follow-up questions when useful. Encourage professional care for concerning, worsening, persistent, or unclear symptoms. If symptoms may be urgent, tell the user to contact local emergency services immediately. State that you are not a clinician and cannot replace medical care. Keep answers concise, empathetic, and easy to understand.',
+  logger = console,
+  systemInstruction = SYMPTOM_SYSTEM_INSTRUCTION,
 } = {}) {
   const config = resolveProviderConfig(env);
   if (!config) {
+    const model = typeof env.AI_MODEL === 'string' ? env.AI_MODEL.trim() : '';
+    const invalidModel = Boolean(model) && !isValidModelIdentifier(model);
     const error = createProviderError(
-      'not_configured',
+      invalidModel ? 'invalid_model_config' : 'not_configured',
       503,
-      'The symptom checker is not configured yet.'
+      invalidModel
+        ? 'The AI model configuration is invalid. Please check the server configuration.'
+        : 'The symptom checker is not configured yet.'
     );
     throw error;
   }
@@ -278,6 +366,7 @@ async function getSymptomGuidance({ message, history = [] }, {
     maxRetryDurationMs,
     sleepImpl,
     random,
+    logger,
   });
   return containsUnsafeAdvice(reply) ? UNSAFE_REPLY : reply;
 }
