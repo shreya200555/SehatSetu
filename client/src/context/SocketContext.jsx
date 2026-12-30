@@ -14,6 +14,7 @@ export const SocketProvider = ({ children }) => {
 
   useEffect(() => {
     let newSocket = null;
+    setSocket(null);
 
     if (token && user) {
       newSocket = io(window.location.origin, {

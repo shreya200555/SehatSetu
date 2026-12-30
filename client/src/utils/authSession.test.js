@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {
   AUTH_TOKEN_KEY,
   applySessionToken,
+  clearSessionTokenIfCurrent,
   getSessionToken,
   readStoredToken,
   setSessionToken,
-  tokenFromStorageEvent,
 } from './authSession.js';
 
 function createStorage(initial = {}) {
@@ -19,44 +19,82 @@ function createStorage(initial = {}) {
   };
 }
 
-describe('auth session token consistency', () => {
-  it('keeps the request token and stored token in sync when switching accounts', () => {
+describe('tab-scoped auth session tokens', () => {
+  it('keeps the active request token and session storage in sync', () => {
     const storage = createStorage();
 
-    applySessionToken('patient-token', storage);
+    assert.equal(applySessionToken('patient-token', storage), 'patient-token');
     assert.equal(getSessionToken(), 'patient-token');
     assert.equal(readStoredToken(storage), 'patient-token');
 
-    applySessionToken('doctor-token', storage);
+    assert.equal(applySessionToken('doctor-token', storage), 'doctor-token');
     assert.equal(getSessionToken(), 'doctor-token');
     assert.equal(readStoredToken(storage), 'doctor-token');
 
-    applySessionToken(null, storage);
+    assert.equal(applySessionToken(null, storage), null);
     assert.equal(getSessionToken(), null);
     assert.equal(readStoredToken(storage), null);
     assert.equal(storage.has(AUTH_TOKEN_KEY), false);
   });
 
-  it('adopts token changes made by another tab and ignores unrelated storage events', () => {
-    setSessionToken('patient-token');
+  it('uses sessionStorage rather than shared localStorage by default', () => {
+    const originalWindow = globalThis.window;
+    const sessionStorage = createStorage();
+    const localStorage = createStorage();
+    globalThis.window = { sessionStorage, localStorage };
 
-    assert.equal(
-      tokenFromStorageEvent({ key: AUTH_TOKEN_KEY, newValue: 'doctor-token' }, getSessionToken()),
-      'doctor-token'
-    );
-    assert.equal(
-      tokenFromStorageEvent({ key: AUTH_TOKEN_KEY, newValue: null }, 'doctor-token'),
-      null
-    );
-    assert.equal(
-      tokenFromStorageEvent({ key: 'unrelated-key', newValue: 'other-value' }, 'patient-token'),
-      'patient-token'
-    );
+    try {
+      applySessionToken('tab-token');
+      assert.equal(sessionStorage.getItem(AUTH_TOKEN_KEY), 'tab-token');
+      assert.equal(localStorage.getItem(AUTH_TOKEN_KEY), null);
+      applySessionToken(null);
+      assert.equal(sessionStorage.getItem(AUTH_TOKEN_KEY), null);
+      assert.equal(localStorage.getItem(AUTH_TOKEN_KEY), null);
+    } finally {
+      if (originalWindow === undefined) delete globalThis.window;
+      else globalThis.window = originalWindow;
+    }
+  });
+
+  it('isolates login, refresh, logout, and stale 401 handling between tabs', async () => {
+    const doctorStorage = createStorage();
+    const patientStorage = createStorage();
+    const doctorTab = await import('./authSession.js?tab=doctor');
+    const patientTab = await import('./authSession.js?tab=patient');
+
+    doctorTab.setSessionToken(doctorTab.readStoredToken(doctorStorage));
+    patientTab.setSessionToken(patientTab.readStoredToken(patientStorage));
+
+    assert.equal(doctorTab.applySessionToken('doctor-token', doctorStorage), 'doctor-token');
+    assert.equal(patientTab.applySessionToken('patient-token', patientStorage), 'patient-token');
+    assert.equal(doctorTab.getSessionToken(), 'doctor-token');
+    assert.equal(patientTab.getSessionToken(), 'patient-token');
+
+    const refreshedDoctorTab = await import('./authSession.js?tab=doctor-refresh');
+    refreshedDoctorTab.setSessionToken(refreshedDoctorTab.readStoredToken(doctorStorage));
+    assert.equal(refreshedDoctorTab.getSessionToken(), 'doctor-token');
+    assert.equal(patientTab.getSessionToken(), 'patient-token');
+
+    assert.equal(doctorTab.clearSessionTokenIfCurrent('doctor-token', doctorStorage), true);
+    assert.equal(doctorTab.getSessionToken(), null);
+    assert.equal(doctorStorage.getItem(AUTH_TOKEN_KEY), null);
+    assert.equal(patientTab.getSessionToken(), 'patient-token');
+    assert.equal(patientStorage.getItem(AUTH_TOKEN_KEY), 'patient-token');
+
+    assert.equal(patientTab.applySessionToken('patient-token-v2', patientStorage), 'patient-token-v2');
+    assert.equal(patientTab.clearSessionTokenIfCurrent('patient-token', patientStorage), false);
+    assert.equal(patientTab.getSessionToken(), 'patient-token-v2');
+    assert.equal(doctorTab.applySessionToken('doctor-token-v2', doctorStorage), 'doctor-token-v2');
+    assert.equal(patientTab.getSessionToken(), 'patient-token-v2');
+
+    assert.equal(patientTab.clearSessionTokenIfCurrent('patient-token-v2', patientStorage), true);
+    assert.equal(doctorTab.getSessionToken(), 'doctor-token-v2');
+    assert.equal(doctorStorage.getItem(AUTH_TOKEN_KEY), 'doctor-token-v2');
 
     setSessionToken(null);
   });
 
-  it('handles unavailable storage without losing the in-memory session', () => {
+  it('fails closed when session storage cannot persist a token', () => {
     const unavailableStorage = {
       getItem: () => { throw new Error('storage unavailable'); },
       setItem: () => { throw new Error('storage unavailable'); },
@@ -64,8 +102,8 @@ describe('auth session token consistency', () => {
     };
 
     assert.equal(readStoredToken(unavailableStorage), null);
-    assert.equal(applySessionToken('patient-token', unavailableStorage), 'patient-token');
-    assert.equal(getSessionToken(), 'patient-token');
+    assert.equal(applySessionToken('patient-token', unavailableStorage), null);
+    assert.equal(getSessionToken(), null);
 
     setSessionToken(null);
   });

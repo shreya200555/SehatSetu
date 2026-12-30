@@ -5,7 +5,7 @@ let activeToken = null;
 function getStorage(storage) {
   if (storage) return storage;
   if (typeof window === 'undefined') return null;
-  return window.localStorage;
+  return window.sessionStorage;
 }
 
 export function setSessionToken(token) {
@@ -27,22 +27,27 @@ export function readStoredToken(storage) {
 export function writeStoredToken(token, storage) {
   try {
     const target = getStorage(storage);
-    if (!target) return;
+    if (!target) return false;
     if (token) target.setItem(AUTH_TOKEN_KEY, token);
     else target.removeItem(AUTH_TOKEN_KEY);
+    return true;
   } catch {
-    // Storage may be unavailable; the in-memory session still stays consistent.
+    return false;
   }
 }
 
 export function applySessionToken(token, storage) {
   const nextToken = token || null;
+  if (!writeStoredToken(nextToken, storage)) {
+    setSessionToken(null);
+    return null;
+  }
   setSessionToken(nextToken);
-  writeStoredToken(nextToken, storage);
   return nextToken;
 }
 
-export function tokenFromStorageEvent(event, currentToken) {
-  if (!event || event.key !== AUTH_TOKEN_KEY) return currentToken;
-  return event.newValue || null;
+export function clearSessionTokenIfCurrent(expectedToken, storage) {
+  if (!expectedToken || getSessionToken() !== expectedToken) return false;
+  applySessionToken(null, storage);
+  return getSessionToken() === null;
 }

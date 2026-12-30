@@ -1,11 +1,9 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import api from '../services/api';
 import {
-  AUTH_TOKEN_KEY,
   applySessionToken,
   readStoredToken,
   setSessionToken,
-  tokenFromStorageEvent,
 } from '../utils/authSession';
 
 const AuthContext = createContext();
@@ -54,28 +52,16 @@ export const AuthProvider = ({ children }) => {
     return () => { active = false; };
   }, [token]);
 
-  useEffect(() => {
-    const handleStorageChange = (event) => {
-      if (event.key !== AUTH_TOKEN_KEY) return;
-      const nextToken = tokenFromStorageEvent(event, token);
-      if (nextToken === token) return;
-      setUser(null);
-      setLoading(Boolean(nextToken));
-      setSessionToken(nextToken);
-      setToken(nextToken);
-    };
-
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, [token]);
-
   const login = async (email, password) => {
     try {
       const response = await api.post('/auth/login', { email, password });
       const { token: newToken, _id, name, email: userEmail, role } = response.data;
       
-      applySessionToken(newToken);
-      setToken(newToken);
+      const sessionToken = applySessionToken(newToken);
+      if (!sessionToken) {
+        return { success: false, error: 'Unable to save this browser tab session. Enable session storage and try again.' };
+      }
+      setToken(sessionToken);
       setUser({ _id, name, email: userEmail, role });
       
       return { success: true, role };
@@ -89,8 +75,11 @@ export const AuthProvider = ({ children }) => {
       const response = await api.post('/auth', data);
       const { token: newToken, _id, name, email: userEmail, role } = response.data;
       
-      applySessionToken(newToken);
-      setToken(newToken);
+      const sessionToken = applySessionToken(newToken);
+      if (!sessionToken) {
+        return { success: false, error: 'Unable to save this browser tab session. Enable session storage and try again.' };
+      }
+      setToken(sessionToken);
       setUser({ _id, name, email: userEmail, role });
       
       return { success: true, role };
