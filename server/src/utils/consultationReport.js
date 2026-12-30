@@ -6,6 +6,7 @@ const {
 
 const MAX_REPORT_MESSAGES = 40;
 const MAX_REPORT_MESSAGE_LENGTH = 2000;
+const MAX_PATIENT_EDITS_LENGTH = 4000;
 const REPORT_FIELDS = [
   'chiefComplaint',
   'symptomsReported',
@@ -164,6 +165,7 @@ function isValidObjectId(id) {
 }
 
 module.exports = {
+  MAX_PATIENT_EDITS_LENGTH,
   validateReportRequest,
   extractUnansweredQuestions,
   buildFallbackContent,

@@ -5,6 +5,7 @@ const {
   buildConsultationReportContent,
   buildFallbackContent,
   isValidObjectId,
+  MAX_PATIENT_EDITS_LENGTH,
   validateReportRequest,
 } = require('../utils/consultationReport');
 
@@ -25,9 +26,13 @@ function createConsultationReportController({ Report = ConsultationReport, Appoi
           patient: req.user._id,
           patientProfile: patientProfile?._id || null,
           content,
+          patientEdits: '',
+          appointment: null,
+          doctor: null,
           ...(isDemo ? { transcript: validation.transcript, isDemo: true } : {}),
           sharingStatus: 'draft',
           reviewStatus: 'not_shared',
+          generatedAt: new Date(),
         });
 
         const response = report.toObject ? report.toObject() : report;
@@ -109,6 +114,15 @@ function createConsultationReportController({ Report = ConsultationReport, Appoi
       try {
         if (!isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Draft report not found.' });
 
+        const updates = { reviewStatus: 'not_shared' };
+        if (Object.prototype.hasOwnProperty.call(req.body || {}, 'patientEdits')) {
+          if (typeof req.body.patientEdits !== 'string' || req.body.patientEdits.length > MAX_PATIENT_EDITS_LENGTH) {
+            return res.status(400).json({ message: `Patient notes must be ${MAX_PATIENT_EDITS_LENGTH} characters or fewer.` });
+          }
+          updates.patientEdits = req.body.patientEdits.trim();
+          updates.editedAt = new Date();
+        }
+
         const report = await Report.findOneAndUpdate(
           {
             _id: req.params.id,
@@ -116,7 +130,7 @@ function createConsultationReportController({ Report = ConsultationReport, Appoi
             sharingStatus: 'draft',
             appointment: null,
           },
-          { $set: { reviewStatus: 'not_shared' } },
+          { $set: updates },
           { new: true, runValidators: true }
         );
         if (!report) return res.status(404).json({ message: 'Draft report not found or already shared.' });
@@ -128,9 +142,14 @@ function createConsultationReportController({ Report = ConsultationReport, Appoi
 
     share: async (req, res, next) => {
       try {
-        const { appointmentId, confirmed } = req.body || {};
+        const body = req.body || {};
+        const { appointmentId, confirmed } = body;
         if (!isValidObjectId(req.params.id) || !isValidObjectId(appointmentId) || confirmed !== true) {
           return res.status(400).json({ message: 'Select an appointment and confirm sharing with its assigned doctor.' });
+        }
+        const hasPatientEdits = Object.prototype.hasOwnProperty.call(body, 'patientEdits');
+        if (hasPatientEdits && (typeof body.patientEdits !== 'string' || body.patientEdits.length > MAX_PATIENT_EDITS_LENGTH)) {
+          return res.status(400).json({ message: `Patient notes must be ${MAX_PATIENT_EDITS_LENGTH} characters or fewer.` });
         }
 
         const appointment = await AppointmentModel.findOne({
@@ -141,17 +160,20 @@ function createConsultationReportController({ Report = ConsultationReport, Appoi
         if (!appointment) return res.status(404).json({ message: 'Appointment not found for this patient.' });
         if (!appointment.doctor) return res.status(409).json({ message: 'The selected appointment has no assigned doctor.' });
 
+        const updates = {
+          appointment: appointment._id,
+          doctor: appointment.doctor,
+          sharingStatus: 'shared',
+          reviewStatus: 'pending',
+          sharedAt: new Date(),
+        };
+        if (hasPatientEdits) {
+          updates.patientEdits = body.patientEdits.trim();
+          updates.editedAt = new Date();
+        }
         const report = await Report.findOneAndUpdate(
           { _id: req.params.id, patient: req.user._id, sharingStatus: 'draft', appointment: null },
-          {
-            $set: {
-              appointment: appointment._id,
-              doctor: appointment.doctor,
-              sharingStatus: 'shared',
-              reviewStatus: 'pending',
-              sharedAt: new Date(),
-            },
-          },
+          { $set: updates },
           { new: true, runValidators: true }
         );
         if (!report) return res.status(404).json({ message: 'Draft report not found or already shared.' });

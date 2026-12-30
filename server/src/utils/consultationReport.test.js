@@ -11,6 +11,7 @@ const Patient = require('../models/Patient');
 const ConsultationReport = require('../models/ConsultationReport');
 const { JWT_SECRET } = require('../config/jwt');
 const {
+  MAX_PATIENT_EDITS_LENGTH,
   buildConsultationReportContent,
   buildFallbackContent,
   validateReportRequest,
@@ -182,11 +183,15 @@ describe('consultation report routes', () => {
       assert.equal(body.patient, 'patient-auth-id');
       assert.equal(body.sharingStatus, 'draft');
       assert.equal(body.reviewStatus, 'not_shared');
+      assert.equal(body.doctor, null);
+      assert.equal(body.appointment, null);
     });
 
     assert.equal(createValues[0].patient, 'patient-auth-id');
-    assert.equal(createValues[0].doctor, undefined);
-    assert.equal(createValues[0].appointment, undefined);
+    assert.equal(createValues[0].doctor, null);
+    assert.equal(createValues[0].appointment, null);
+    assert.equal(createValues[0].patientEdits, '');
+    assert.ok(createValues[0].generatedAt instanceof Date);
   });
 
   it('creates a labelled demonstration draft without using AI content', async (t) => {
@@ -273,6 +278,66 @@ describe('consultation report routes', () => {
     });
   });
 
+  it('preserves patient-authored corrections and records the edit timestamp on private drafts', async (t) => {
+    let updateQuery;
+    let updateValues;
+    setMock(t, User, 'findById', (id) => ({ select: async () => ({ _id: id, role: 'patient' }) }));
+    setMock(t, ConsultationReport, 'findOneAndUpdate', async (query, update) => {
+      updateQuery = query;
+      updateValues = update.$set;
+      return { _id: query._id, sharingStatus: 'draft', ...updateValues };
+    });
+
+    await withServer(async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/507f1f77bcf86cd799439011/draft`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${tokenFor('patient-owner', 'patient')}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ patientEdits: 'The pain started on my right side.' }),
+      });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.equal(body.patientEdits, 'The pain started on my right side.');
+      assert.equal(typeof body.editedAt, 'string');
+    });
+
+    assert.deepEqual(updateQuery, {
+      _id: '507f1f77bcf86cd799439011',
+      patient: 'patient-owner',
+      sharingStatus: 'draft',
+      appointment: null,
+    });
+    assert.equal(updateValues.patientEdits, 'The pain started on my right side.');
+    assert.ok(updateValues.editedAt instanceof Date);
+    assert.equal(updateValues.reviewStatus, 'not_shared');
+  });
+
+  it('rejects invalid or oversized patient edits without updating the report', async (t) => {
+    let updateCalls = 0;
+    setMock(t, User, 'findById', (id) => ({ select: async () => ({ _id: id, role: 'patient' }) }));
+    setMock(t, ConsultationReport, 'findOneAndUpdate', async () => {
+      updateCalls += 1;
+      return null;
+    });
+
+    await withServer(async (baseUrl) => {
+      for (const patientEdits of [null, 'x'.repeat(MAX_PATIENT_EDITS_LENGTH + 1)]) {
+        const response = await fetch(`${baseUrl}/507f1f77bcf86cd799439011/draft`, {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${tokenFor('patient-owner', 'patient')}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ patientEdits }),
+        });
+        assert.equal(response.status, 400);
+      }
+    });
+    assert.equal(updateCalls, 0);
+  });
+
   it('does not share a report to a canceled appointment', async (t) => {
     let appointmentQuery;
     setMock(t, User, 'findById', (id) => ({ select: async () => ({ _id: id, role: 'patient' }) }));
@@ -322,7 +387,12 @@ describe('consultation report routes', () => {
       const response = await fetch(`${baseUrl}/507f1f77bcf86cd799439011/share`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${tokenFor('owner-id', 'patient')}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ appointmentId: '507f1f77bcf86cd799439012', confirmed: true, doctorId: 'attacker-chosen-doctor' }),
+        body: JSON.stringify({
+          appointmentId: '507f1f77bcf86cd799439012',
+          confirmed: true,
+          doctorId: 'attacker-chosen-doctor',
+          patientEdits: 'Additional detail from the patient.',
+        }),
       });
       assert.equal(response.status, 200);
     });
@@ -337,6 +407,40 @@ describe('consultation report routes', () => {
     });
     assert.equal(reportUpdate.$set.doctor, 'assigned-doctor');
     assert.equal(reportUpdate.$set.appointment, '507f1f77bcf86cd799439012');
+    assert.equal(reportUpdate.$set.patientEdits, 'Additional detail from the patient.');
+    assert.ok(reportUpdate.$set.editedAt instanceof Date);
+    assert.ok(reportUpdate.$set.sharedAt instanceof Date);
+  });
+
+  it('allows a report to be shared only once', async (t) => {
+    let sharingStatus = 'draft';
+    let updates = 0;
+    setMock(t, User, 'findById', (id) => ({ select: async () => ({ _id: id, role: 'patient' }) }));
+    setMock(t, Appointment, 'findOne', async (query) => ({ _id: query._id, doctor: 'assigned-doctor' }));
+    setMock(t, ConsultationReport, 'findOneAndUpdate', async (query, update) => {
+      assert.equal(query.sharingStatus, 'draft');
+      if (sharingStatus !== 'draft') return null;
+      updates += 1;
+      sharingStatus = update.$set.sharingStatus;
+      return { _id: query._id, ...update.$set };
+    });
+
+    await withServer(async (baseUrl) => {
+      const share = () => fetch(`${baseUrl}/507f1f77bcf86cd799439011/share`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${tokenFor('patient-owner', 'patient')}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ appointmentId: '507f1f77bcf86cd799439012', confirmed: true }),
+      });
+      const firstResponse = await share();
+      assert.equal(firstResponse.status, 200);
+      const duplicateResponse = await share();
+      assert.equal(duplicateResponse.status, 404);
+    });
+
+    assert.equal(updates, 1);
   });
 
   it('limits patient and doctor reads to their own or explicitly shared reports', async (t) => {

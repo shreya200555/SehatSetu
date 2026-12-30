@@ -437,7 +437,7 @@ const ConsultationRoom = () => {
             <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
               {remoteUser && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'rgba(255,255,255,0.1)', padding: '4px 12px', borderRadius: '20px' }}>
-                  <User size={16} /> {remoteUser.userName || remoteUser.name}
+                  <User size={16} /> {remoteUser.userName || remoteUser.name} · {remoteUser.role || 'participant'}
                 </div>
               )}
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.875rem' }}>

@@ -6,7 +6,10 @@ export function getConsultationReportView(report) {
     metadata: [
       { label: 'Report ID', value: report?._id || 'Not available' },
       { label: 'Patient ID', value: patientId },
-      { label: 'Created', value: report?.createdAt ? new Date(report.createdAt).toLocaleString() : 'Not available' },
+      { label: 'Generated', value: report?.generatedAt || report?.createdAt ? new Date(report.generatedAt || report.createdAt).toLocaleString() : 'Not available' },
+      { label: 'Last edited by patient', value: report?.editedAt ? new Date(report.editedAt).toLocaleString() : 'Not edited' },
+      { label: 'Shared', value: report?.sharedAt ? new Date(report.sharedAt).toLocaleString() : 'Not shared' },
+      { label: 'Reviewed', value: report?.reviewedAt ? new Date(report.reviewedAt).toLocaleString() : 'Not reviewed' },
       { label: 'Report status', value: `${report?.sharingStatus || 'draft'} · ${report?.reviewStatus || 'not_shared'}` },
     ],
     sections: [
@@ -25,6 +28,7 @@ export function getConsultationReportView(report) {
         title: `Conversation summary · ${content.summarySource === 'ai_generated' ? 'AI-generated, not a diagnosis' : 'transcript-based'}`,
         value: content.conversationSummary || 'Not provided',
       },
+      ...(report?.patientEdits ? [{ title: 'Patient edits and additional notes · patient-authored', value: report.patientEdits }] : []),
       { title: 'Safety warnings', value: content.safetyWarnings },
     ],
   };

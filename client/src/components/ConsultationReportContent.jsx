@@ -51,6 +51,12 @@ const ConsultationReportContent = ({ report }) => {
           </ol>
         </section>
       )}
+      {report?.patientEdits && (
+        <section className="consultation-report-patient-edits" aria-label="Patient-authored corrections and notes">
+          <strong>Patient-authored corrections and notes</strong>
+          <p>{report.patientEdits}</p>
+        </section>
+      )}
       <p className="consultation-report-disclaimer">
         {isDemo
           ? DEMO_REPORT_NOTE

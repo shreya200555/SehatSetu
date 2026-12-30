@@ -28,10 +28,13 @@ const consultationReportSchema = new mongoose.Schema({
   appointment: { type: mongoose.Schema.Types.ObjectId, ref: 'Appointment', default: null, index: true },
   doctor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   content: { type: reportContentSchema, required: true },
+  patientEdits: { type: String, default: '', maxlength: 4000 },
   transcript: { type: [transcriptMessageSchema], default: undefined },
   isDemo: { type: Boolean, default: false },
   sharingStatus: { type: String, enum: ['draft', 'shared'], default: 'draft', index: true },
   reviewStatus: { type: String, enum: ['not_shared', 'pending', 'reviewed'], default: 'not_shared' },
+  generatedAt: { type: Date, default: Date.now },
+  editedAt: Date,
   sharedAt: Date,
   reviewedAt: Date,
 }, { timestamps: true });

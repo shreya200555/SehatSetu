@@ -16,6 +16,9 @@
 .consultation-report-field h3 { margin: 0 0 5px; color: #4d6662; font-size: 11px; text-transform: uppercase; }
 .consultation-report-field p,.consultation-report-field ul { margin: 0; color: #263b39; font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .consultation-report-field ul { padding-left: 20px; }
+.consultation-report-patient-edits { padding: 14px 18px; border-bottom: 1px solid #d8e5e1; background: #f0f9f5; }
+.consultation-report-patient-edits strong { display: block; margin-bottom: 5px; color: #176447; font-size: 11px; text-transform: uppercase; }
+.consultation-report-patient-edits p { margin: 0; color: #263b39; font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .consultation-report-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .consultation-report-grid .consultation-report-field { border-right: 1px solid #edf2ef; }
 .consultation-report-disclaimer { margin: 0; padding: 14px 18px; color: #755c2a; background: #fffaf0; font-size: 12px; }
